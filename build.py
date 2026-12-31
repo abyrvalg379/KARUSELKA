@@ -35,11 +35,11 @@ BL_INFO = '''bl_info = {
 def main():
     manifest = (EXT / "blender_manifest.toml").read_text(encoding="utf-8")
     # ^-anchored: otherwise schema_version matches first
-    ver = re.search(r'^version = "(\d+)\.(\d+)\.(\d+)"', manifest, re.MULTILINE)
+    ver = re.search(r'^version = "(\d+)\.(\d+)\.(\d+)(-rc\.\d+)?"', manifest, re.MULTILINE)
     if not ver:
         sys.exit("build.py: no version line in blender_manifest.toml")
-    v = tuple(int(g) for g in ver.groups())
-    version = ".".join(str(x) for x in v)
+    v = tuple(int(g) for g in ver.groups()[:3])
+    version = ".".join(str(x) for x in v) + (ver.group(4) or "")
 
     dest = OUT / f"v{version}"
     if dest.exists():
@@ -61,7 +61,7 @@ def main():
     with zipfile.ZipFile(leg_zip, "x", zipfile.ZIP_DEFLATED) as z:
         z.write(LEGACY / "__init__.py", "karuselka/__init__.py")
 
-    for name in ("README.md", "README.ru.md", "LICENSE", "cover.png"):
+    for name in ("README.md", "README.ru.md", "LICENSE", "cover.png", "panel.png", "capture.png", "done.png", "RELEASE.md"):
         src = WORK / name
         if src.exists():
             shutil.copy2(src, dest / name)

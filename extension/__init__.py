@@ -737,7 +737,11 @@ def _dispose(obj, token):
         world = child.matrix_world.copy()
         child.parent = None
         child.matrix_world = world
+    groups = [c for c in obj.users_collection if c.get("kr_group") == token]
     bpy.data.objects.remove(obj, do_unlink=True)
+    for group in groups:
+        if not group.objects and not group.children and group.users == 1:
+            bpy.data.collections.remove(group)
     for block, db in ((data, bpy.data.cameras), (action, bpy.data.actions)):
         if block and block.get("kr_id") == token and not block.users:
             db.remove(block)
@@ -831,7 +835,16 @@ def _new_part(scene, name, data, token):
     obj = bpy.data.objects.new(name, data)
     obj[MARKER] = 1
     obj["kr_id"] = token
-    scene.collection.objects.link(obj)
+    parent = scene.collection
+    # Blender 3.6 overcounts objects directly linked to a copied master collection.
+    if bpy.app.version < (4, 0, 0):
+        group = next((c for c in parent.children if c.get("kr_group") == token), None)
+        if not group:
+            group = bpy.data.collections.new("KARUSELKA")
+            group["kr_group"] = token
+            parent.children.link(group)
+        parent = group
+    parent.objects.link(obj)
     return obj
 
 
@@ -1188,6 +1201,7 @@ def _cleanup_render():
             handlers.remove(_render_done)
     try:
         if _render_scene and _render_scene.name in bpy.data.scenes:
+            _render_scene.property_unset("karuselka")
             bpy.data.scenes.remove(_render_scene)
     except ReferenceError:
         pass  # File was closed during rendering.
@@ -1292,8 +1306,9 @@ class _PreviewSession:
                 pass
             self.timer = None
         try:
-            self.scene.frame_set(self.frame, subframe=self.subframe)
-            if self.scene.camera != self.camera:
+            if not isinstance(self, _MovieJob):
+                self.scene.frame_set(self.frame, subframe=self.subframe)
+            if not isinstance(self, _MovieJob) and self.scene.camera != self.camera:
                 self.scene.camera = self.camera
         except ReferenceError:
             pass
@@ -1377,7 +1392,81 @@ class KR_OT_preview(Operator):
             _end_preview()
 
 
+_last_movie = ""
 _export = None
+
+# Only captured PNGs enter the factory-startup encoder. No project is loaded.
+_ENCODE = """
+import bpy, sys, os, json
+from pathlib import Path
+w,h,fps,base,ax,ay,count = json.loads(sys.argv[-1])
+s = bpy.context.scene
+r = s.render
+r.resolution_x, r.resolution_y, r.resolution_percentage = w,h,100
+r.pixel_aspect_x, r.pixel_aspect_y = ax,ay
+r.fps, r.fps_base = fps,base
+s.frame_start, s.frame_end = 1,count
+s.view_settings.view_transform = 'Standard'
+s.view_settings.look = 'None'
+r.use_sequencer = True
+editor = s.sequence_editor_create()
+strips = editor.strips if hasattr(editor, 'strips') else editor.sequences
+strip = strips.new_image('Preview', str(Path.cwd() / 'frame0000001.png'), 1, 1)
+for n in range(2,count+1):
+    strip.elements.append(f'frame{n:07d}.png')
+strip.frame_final_duration = count
+if hasattr(r.image_settings,'media_type'):
+    r.image_settings.media_type = 'VIDEO'
+else:
+    r.image_settings.file_format = 'FFMPEG'
+r.ffmpeg.format = 'MPEG4'
+r.ffmpeg.codec = 'H264'
+r.ffmpeg.audio_codec = 'NONE'
+r.ffmpeg.constant_rate_factor = 'HIGH'
+r.ffmpeg.ffmpeg_preset = 'REALTIME'
+r.filepath = str(Path.cwd() / 'encoded')
+def progress(scene, *args):
+    with open('progress.txt','a') as f:
+        print('frame='+str(scene.frame_current),file=f)
+bpy.app.handlers.render_write.append(progress)
+assert bpy.ops.render.render(animation=True) == {'FINISHED'}
+movie, = Path.cwd().glob('encoded*.mp4')
+movie.rename('preview.mp4')
+"""
+
+
+def _check_space(folder, width, height, count):
+    import shutil
+    # Reserve RGB storage, video output and a safety margin.
+    required = width * height * 4 * count + 64 * 1024**2
+    if shutil.disk_usage(folder).free < required:
+        raise ValueError(f"Allow {math.ceil(required / 1024**2)} MiB for preview")
+
+
+def _signature(scene):
+    return (scene.frame_current, scene.frame_subframe, scene.camera, tuple(
+        (o.as_pointer(), o.mode, o.hide_viewport, o.data.as_pointer() if o.data else 0,
+         tuple(v for row in o.matrix_world for v in row)) for o in scene.objects))
+
+
+def _watch_edits(scene, graph):
+    job = _export
+    if job and not job.capturing and scene == job.scene:
+        for update in graph.updates:
+            if isinstance(update.id, (bpy.types.Mesh, bpy.types.Material, bpy.types.Curve)):
+                job.changed = True
+                break
+
+
+class KR_OT_cancel_export(Operator):
+    bl_idname = "karuselka.cancel_export"
+    bl_label = "Cancel"
+
+    def execute(self, context):
+        if _export:
+            _export.cancelled = True
+        return {'FINISHED'}
+
 
 
 class _MovieJob(_PreviewSession):
@@ -1385,6 +1474,7 @@ class _MovieJob(_PreviewSession):
         super().__init__(context)
         self.path = path
         self.encoder = encoder
+        self.changed = self.cancelled = self.capturing = False
         self.current = self.encoded = 0
         self.process = self.copy = self.tmp = None
         self.layer = context.view_layer.name
@@ -1410,14 +1500,14 @@ class _MovieJob(_PreviewSession):
         r.image_settings.color_mode = 'RGB'
         r.image_settings.color_depth = '8'
         r.image_settings.compression = 10
-        self.window.scene = scene
-        self.window.view_layer = scene.view_layers[self.layer]
-        self.setup_camera()
+        _check_space(folder, r.resolution_x, r.resolution_y, self.end)
+        self.signature = _signature(self.scene)
+        bpy.app.handlers.depsgraph_update_post.append(_watch_edits)
         self.timer = self.wm.event_timer_add(.03, window=self.window)
 
     def tick(self, context):
         import subprocess
-        if (self.window.screen != self.screen or self.window.scene != self.copy
+        if (self.window.screen != self.screen or self.changed or self.signature != _signature(self.scene) or self.window.scene != self.scene
                 or self.area.type != 'VIEW_3D' or self.area.spaces.active != self.space
                 or self.screen.is_animation_playing or _render_busy()
                 or self.scene.karuselka.token != self.token):
@@ -1435,21 +1525,38 @@ class _MovieJob(_PreviewSession):
                     pass
                 return
             if status:
-                raise ValueError("FFmpeg failed. Check disk space and H.264 support")
+                raise ValueError("Blender encoding failed. Check disk space and H.264 support")
             return self.commit()
         scene = self.copy
         r = scene.render
         if self.current == self.end:
-            from fractions import Fraction
-            rate = Fraction(r.fps / r.fps_base).limit_denominator(10000)
+            params = [r.resolution_x, r.resolution_y, r.fps, r.fps_base,
+                      r.pixel_aspect_x, r.pixel_aspect_y, self.end]
             self.process = subprocess.Popen([
-                self.encoder, '-nostdin', '-loglevel', 'error', '-framerate', str(rate),
-                '-progress', 'progress.txt', '-stats_period', '0.1', '-start_number', '1', '-i', 'frame%07d.png', '-c:v', 'libx264',
-                '-threads', '4', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p',
-                '-vf', f'setsar={r.pixel_aspect_x}/{r.pixel_aspect_y}', '-movflags', '+faststart',
-                'preview.mp4'], cwd=self.tmp.name, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                self.encoder, '-b', '--factory-startup', '--disable-autoexec', '-noaudio',
+                '-t', '4', '--python-exit-code', '1', '--python-expr', _ENCODE, '--', json.dumps(params)],
+                cwd=self.tmp.name, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             return
         n = self.current + 1
+        self.capturing = True
+        try:
+            self.window.scene = scene
+            self.window.view_layer = scene.view_layers[self.layer]
+            self.capture(context, scene, r, n)
+        finally:
+            self.window.scene = self.scene
+            self.window.view_layer = self.scene.view_layers[self.layer]
+            self.close_view()
+            self.capturing = False
+
+    def close_view(self):
+        timer, self.timer = self.timer, None
+        try:
+            self.close()
+        finally:
+            self.timer = timer
+
+    def capture(self, context, scene, r, n):
         r.filepath = os.path.join(self.tmp.name, f"frame{n:07d}.png")
         region = next(a for a in self.area.regions if a.type == 'WINDOW')
         with context.temp_override(window=self.window, area=self.area, region=region,
@@ -1493,6 +1600,8 @@ def _stop_export(*args):
     job, _export = _export, None
     if not job:
         return
+    if _watch_edits in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_watch_edits)
     for handlers in (bpy.app.handlers.load_pre, bpy.app.handlers.save_pre):
         if _stop_export in handlers:
             handlers.remove(_stop_export)
@@ -1508,7 +1617,10 @@ def _stop_export(*args):
                 if job.window.scene == job.copy:
                     job.window.scene = job.scene
                     job.window.view_layer = job.scene.view_layers[job.layer]
+                job.copy.property_unset("karuselka")
                 bpy.data.scenes.remove(job.copy)
+        except ReferenceError:
+            pass  # File was closed during the export.
         finally:
             job.close()
 
@@ -1551,11 +1663,7 @@ class KR_OT_save_preview(Operator):
                     or p.rig_camera.name not in source.objects or p.pivot.name not in source.objects):
                 raise ValueError("Rebuild the rig first")
             path = bpy.path.ensure_ext(bpy.path.abspath(self.filepath), ".mp4")
-            import shutil
-            encoder = shutil.which("ffmpeg", path=os.pathsep.join(
-                d for d in os.get_exec_path() if os.path.isabs(d)))
-            if not encoder:
-                raise ValueError("FFmpeg with H.264 is required on PATH")
+            encoder = bpy.app.binary_path
             global _export
             self.job = _export = _MovieJob(context, os.path.abspath(path), encoder)
             bpy.app.handlers.load_pre.append(_stop_export)
@@ -1575,7 +1683,7 @@ class KR_OT_save_preview(Operator):
     def modal(self, context, event):
         if _export is not self.job:
             return {'CANCELLED'}
-        if event.type == 'ESC' and event.value == 'PRESS':
+        if self.job.cancelled or (event.type == 'ESC' and event.value == 'PRESS'):
             self.cancel(context)
             self.report({'INFO'}, "MP4 preview cancelled")
             return {'CANCELLED'}
@@ -1584,6 +1692,8 @@ class KR_OT_save_preview(Operator):
         try:
             dest = self.job.tick(context)
             if dest:
+                global _last_movie
+                _last_movie = dest
                 self.cancel(context)
                 self.report({'INFO'}, "Saved " + dest)
                 return {'FINISHED'}
@@ -1843,7 +1953,7 @@ class KR_OT_preset_save(Operator):
             author = ""
         manifest = {
             "version": 1,
-            "app": "KARUSELKA 1.5.4",
+            "app": "KARUSELKA 1.5.5",
             "author": author,
             "created": datetime.datetime.now().isoformat(timespec="seconds"),
             "preset": preset,
@@ -1898,7 +2008,7 @@ class KR_PT_main_panel(Panel):
                 layout.progress(factor=pct / 100, text=f"{title}   {pct}%")
             else:
                 layout.label(text=f"{title}   {pct}%")
-            layout.label(text="Esc to cancel", icon='CANCEL')
+            layout.operator("karuselka.cancel_export", text="Cancel  (Esc)", icon='CANCEL')
             return
         if _preview:
             layout.label(text=f"Preview  {_preview.current} / {_preview.end}", icon='PLAY')
@@ -1928,6 +2038,8 @@ class KR_PT_main_panel(Panel):
         render.operator("karuselka.preview", icon='PLAY')
         render.operator("karuselka.render_turntable", text="Render", icon='RENDER_ANIMATION')
         layout.operator("karuselka.save_preview", icon='FILE_MOVIE')
+        if _last_movie:
+            layout.operator("wm.path_open", text="Open Folder", icon='FILE_FOLDER').filepath = os.path.dirname(_last_movie)
         layout.label(text=f"{frames} frames  ·  {frames / fps:.2f} s  ·  {fps:.4g} fps")
 
 
@@ -2065,6 +2177,7 @@ classes = (
     KR_OT_create_rig,
     KR_OT_remove_rig,
     KR_OT_preview,
+    KR_OT_cancel_export,
     KR_OT_save_preview,
     KR_OT_render_turntable,
     KR_OT_match_viewport,

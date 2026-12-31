@@ -13,9 +13,15 @@ turntable.
 Pairs with [LAMPOCHKA](https://github.com/abyrvalg379/lampochka):
 light preset + KARUSELKA turntable = model showcase in two minutes.
 
-## Save Preview MP4 1.5.4
+## Save Preview MP4 1.5.5
 
-Choose **Save Preview MP4** below Preview and select a filename. Blender captures every frame from the rig camera in Solid using scene FPS and scaled resolution (rounded down to even dimensions). H.264, no audio. Existing files get a numbered alternative. The panel shows capture and encoding progress. Press Esc to cancel either stage. FFmpeg with libx264 must be on PATH. Temporary PNGs require space in the destination folder. Avoid editing shared objects during capture. Saving the scene cancels the export.
+Choose **Save Preview MP4** below Preview and select a filename. Blender captures every frame from the rig camera in Solid using scene FPS and scaled resolution (rounded down to even dimensions). H.264, no audio. Existing files get a numbered alternative. The panel shows capture and encoding progress. Use **Cancel** or **Esc** at either stage. **Open Folder** shows the last exported file’s directory. A separate factory-startup Blender process assembles the captured PNGs using the built-in H.264 encoder. No standalone FFmpeg is needed. The add-on checks free space first. Changing scene, editing model transforms or saving cancels the export. Avoid editing during capture.
+
+![KARUSELKA](panel.png)
+
+![Cancel](capture.png)
+
+![Open Folder](done.png)
 
 ## Preview 1.5.2
 

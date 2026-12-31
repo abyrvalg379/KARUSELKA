@@ -1,10 +1,10 @@
 schema_version = "1.0.0"
 
 id = "karuselka"
-version = "1.5.4"
+version = "1.5.5"
 name = "KARUSELKA"
 tagline = "Fast camera turntable rig for model showreels"
-maintainer = "Maksim Kovalev <maksim@example.com>"
+maintainer = "Maksim Kovalev <m.kovalev089@gmail.com>"
 type = "add-on"
 
 blender_version_min = "4.2.0"
