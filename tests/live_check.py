@@ -40,6 +40,9 @@ check("register ok", hasattr(bpy.types.Scene, "karuselka"))
 scene = bpy.context.scene
 target = context_target = bpy.context.active_object or scene.objects[0]
 props = scene.karuselka
+props.auto_clip = False
+props.start_angle = 0
+props.use_elevation = False
 props.target = target
 props.radius = 0.0
 
@@ -68,16 +71,16 @@ check("camera at auto radius", cam.location.x > 0.0 and cam.location.y == 0.0
       and cam.location.z == 0.0, tuple(cam.location))
 check("scene.camera is the rig camera", scene.camera is cam,
       scene.camera.name if scene.camera else None)
-check("previous active camera remembered", props.get("prev_camera") == "Camera",
-      props.get("prev_camera"))
+check("previous active camera remembered", props.previous.name == "Camera",
+      props.previous.name)
 check("clips are Blender defaults", abs(cam.data.clip_start - 0.1) < 1e-6
       and abs(cam.data.clip_end - 100.0) < 1e-6, (cam.data.clip_start, cam.data.clip_end))
 
-fc = mod._action_fcurves(pivot.animation_data.action).find("rotation_euler", index=2)
+fc = mod._curve(pivot)
 check("z fcurve 2 keys", fc is not None and len(fc.keyframe_points) == 2)
 if fc is not None and len(fc.keyframe_points) == 2:
     k1, k2 = fc.keyframe_points
-    check("frames 1..120", (k1.co[0], k2.co[0]) == (1.0, 120.0),
+    check("keys 1..121", (k1.co[0], k2.co[0]) == (1.0, 121.0),
           (k1.co[0], k2.co[0]))
     check("values 0..-tau", abs(k1.co[1]) < 1e-6 and abs(k2.co[1] + math.tau) < 1e-5,
           (k1.co[1], k2.co[1]))
@@ -103,11 +106,10 @@ check("camera aims at the pivot", view.dot(to_pivot) > 0.999,
 # frames edit in the panel retimes the rig and the timeline live
 props.frames = 250
 check("frames edit retimes timeline", scene.frame_end == 250, scene.frame_end)
-fcl = mod._action_fcurves(pivot.animation_data.action).find(
-    "rotation_euler", index=2)
+fcl = mod._curve(pivot)
 lastk = fcl.keyframe_points[-1]
-check("last keyframe slid to 250",
-      abs(lastk.co[0] - 250.0) < 1e-5 and abs(lastk.co[1] + math.tau) < 1e-4
+check("last keyframe slid to 251",
+      abs(lastk.co[0] - 251.0) < 1e-5 and abs(lastk.co[1] + math.tau) < 1e-4
       and lastk.interpolation == 'LINEAR',
       [tuple(round(v, 3) for v in k.co) for k in fcl.keyframe_points])
 scene.frame_set(125)
@@ -144,8 +146,8 @@ user_cam = bpy.data.objects.new("My Cam", user_cam_data)
 scene.collection.objects.link(user_cam)
 props.camera = user_cam
 bpy.ops.karuselka.create_rig()
-check("user cam used", user_cam.parent is not None
-      and any(x.name == "Karuselka Track" for x in user_cam.constraints))
+check("user cam used", user_cam.parent is None and props.rig_camera != user_cam
+      and any(x.name == "Karuselka Track" for x in props.rig_camera.constraints))
 bpy.ops.karuselka.remove_rig()
 check("user cam survives remove", user_cam.name in bpy.data.objects
       and user_cam.parent is None
@@ -246,8 +248,9 @@ check("keep: lens survives rebuild",
 check("keep: clips survive rebuild",
       abs(bpy.data.objects["Karuselka Cam"].data.clip_start - 0.2) < 1e-6)
 props.keep_settings = False
+props.lens = 50
 bpy.ops.karuselka.create_rig()
-check("no-keep: lens back to default",
+check("no-keep: explicit lens applied",
       bpy.data.objects["Karuselka Cam"].data.lens == 50.0)
 
 # panel edits push into the rig camera (update callback)
@@ -299,7 +302,7 @@ check("cursor center: pivot at cursor",
       r == {'FINISHED'} and pivot_c is not None
       and (pivot_c.location - mathutils.Vector((6.0, 1.0, 1.0))).length < 1e-5,
       tuple(round(v, 3) for v in pivot_c.location) if pivot_c else None)
-cur_cam = props.camera
+cur_cam = props.rig_camera
 check("cursor center: camera follows the pivot",
       cur_cam is not None and cur_cam.parent is pivot_c)
 bpy.ops.karuselka.remove_rig()
@@ -310,14 +313,14 @@ props.start_angle = math.radians(-90.0)
 bpy.ops.karuselka.create_rig()
 spin_f = bpy.data.objects.get("Karuselka Pivot")
 scene.frame_set(1)
-cw = props.camera.matrix_world.translation.copy()
+cw = props.rig_camera.matrix_world.translation.copy()
 off = cw - spin_f.location
 check("start angle: orbit begins on the front side",
       spin_f is not None and abs(off.x) < 1e-4 and off.y < -1.0,
       (round(off.x, 3), round(off.y, 3)))
 scene.frame_set(60)
 check("start angle: orbit still spans a full turn",
-      (props.camera.matrix_world.translation - cw).length > 5.0)
+      (props.rig_camera.matrix_world.translation - cw).length > 5.0)
 bpy.ops.karuselka.remove_rig()
 props.start_angle = 0.0
 
@@ -327,3 +330,6 @@ check("unregister ok", not hasattr(bpy.types.Scene, "karuselka"))
 print(f"\n=== {len(FAILS)} failed ===")
 for f in FAILS:
     print(" -", f)
+
+if FAILS:
+    raise AssertionError(FAILS)

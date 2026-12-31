@@ -13,6 +13,39 @@ turntable.
 Pairs with [LAMPOCHKA](https://github.com/abyrvalg379/lampochka):
 light preset + KARUSELKA turntable = model showcase in two minutes.
 
+## Save Preview MP4 1.5.4
+
+Choose **Save Preview MP4** below Preview and select a filename. Blender captures every frame from the rig camera in Solid using scene FPS and scaled resolution (rounded down to even dimensions). H.264, no audio. Existing files get a numbered alternative. The panel shows capture and encoding progress. Press Esc to cancel either stage. FFmpeg with libx264 must be on PATH. Temporary PNGs require space in the destination folder. Avoid editing shared objects during capture. Saving the scene cancels the export.
+
+## Preview 1.5.2
+
+Create a rig and click Preview beside Render. Solid viewport playback runs frames 1…N once, using Frames and Rounds. Use Rounds = 1 for a full revolution. Preview uses the current scene aspect and does not apply output presets. Heavy scenes may run below target FPS.
+
+Stop with Stop Preview, Esc or Space. The previous frame, camera and view are restored. No files are written. Stop normal timeline playback before starting Preview.
+
+## Optical Center 1.5.1
+
+Camera > Optical Center defaults to on. With Bounds, one fixed Shift Y balances the minimum upper and lower margins over a complete orbit. Individual frames can differ. Automatic profile fitting with Elevation also adjusts distance to respect Padding. Manual Radius stays fixed. Cursor mode disables the shift. Reframe Camera refreshes existing bounds and resets Radius to Auto.
+
+## Auto Turntable 1.5.0
+
+Select a model and press Auto Turntable. Collection takes priority over selected objects and their descendants, followed by Target. The button builds or replaces a rig and previews frame one. Render separately. Seconds sets the next automatic revolution, rounded to frames (default 5 seconds).
+
+- Best Angle scores 24 azimuths and five elevations by projection, depth and proportions. It does not identify a semantic front.
+- Viewport uses view direction and perspective lens. Orthographic views keep the panel lens. Pan and roll are ignored.
+- Auto uses Bounds, one seamless turn, Auto Clip and automatic distance. Padding replaces Margin for profile fitting. Camera and Object modes are supported.
+- Fitting uses viewport geometry on frame one, falling back to bounds for curves and meshes beyond a two-million-vertex budget. Check the full orbit for deformation, visibility changes or render-only differences.
+
+## Sidebar in 1.4.4
+
+Subject, Camera and Animation start open. Expand Shot Presets, Output and Advanced using the disclosure arrows. Advanced contains Use Elevation, Margin, DoF, Keep Settings and Auto Clip. Status, mode, rig controls and render stay above the sections.
+
+## Camera in 1.4.3
+
+- Default 3/4 uses −45° azimuth, 15° elevation and 50 mm. Spin starts with the original subject orientation. Rebuild active 1.4.2 rigs once via Create Rig.
+- **Match Viewport** takes view direction and perspective lens, retaining the panel lens in orthographic view. The rig centers and levels the shot and fits the orbit. Pan, roll and viewport zoom are ignored. Creates a rig if needed and goes to frame 1.
+- **Reframe Camera** refreshes bounds at the current frame and resets Radius to Auto. Padding is the minimum inset per edge for a static orbit. Margin sets a distance floor. Disable Use Elevation for manual height. Top uses 89.9° for stable tracking.
+
 ## Features
 
 - One click: rig + keyframes, live immediately
@@ -27,11 +60,10 @@ light preset + KARUSELKA turntable = model showcase in two minutes.
   Remove Rig puts your previous active camera back
 - Constant rotation speed — interpolation is forced to LINEAR
   (bezier easing is the classic turntable mistake)
-- Auto radius = scope size × Margin (default 2.5, adjustable) — never
-  right up against the model
+- Auto radius fits a complete orbit using the lens and output aspect. Size × Margin sets the minimum.
 - Camera settings right in the panel: Lens, DoF, near/far clip (Blender
   defaults) — edits apply to the rig camera live
-- **Shot presets**: Front / Three-Quarter / Top / Hero (start angle + camera
+- **Shot presets**: 3/4 / Front / Side / Top / Hero (start angle + camera
   height as a fraction of the orbit radius) — one click each
 - **User presets**: save the current rig setup as .json into a folder of
   your choice (Preferences > Presets Folder), pick it up live from the panel
@@ -45,10 +77,8 @@ light preset + KARUSELKA turntable = model showcase in two minutes.
   or the 3D cursor as the rotation center
 - Frames/Rounds/Dir edits retime the rig live: the last keyframe slides to
   the new end and the timeline follows — no rebuild needed
-- Every Create Rig starts from fresh defaults; the **Keep Settings**
-  checkbox reuses the previous camera's lens/DoF/clips instead
-- Auto near/far clip at a fixed 1000:1 ratio — small and huge models
-  stay in view without depth-buffer artifacts
+- Create Rig uses panel settings. **Keep Settings** carries direct rig camera edits across rebuilds.
+- Auto Clip adjusts near and far planes using distance and bounds.
 - **Render Turntable** — non-blocking animation render to `//turntable/`,
   warns if the scene has no lights
 - **Remove Rig** deletes only what KARUSELKA created; your camera survives
@@ -75,14 +105,14 @@ Download `karuselka_extension.zip` (Blender 4.2+) or `karuselka_legacy.zip` (3.6
 | Mode | Camera = orbit around the object; Object = the object spins, camera static |
 | Target | object to turntable (falls back to the active object) |
 | Collection | turntable everything inside (overrides the Target) |
-| Camera | yours, or auto-created |
+| Camera | optional perspective template |
 | Frames | frames per full revolution; fps comes from the scene |
 | Rounds | revolutions, fractional allowed |
 | Center | rotation center: scope bounds middle or the 3D cursor |
 | Start Angle | orbit angle at frame 1 |
 | Shot presets | built-in one-click setups + user .json presets |
 | Resolution / Samples / Format | output presets; Scene = keep as is. 2048x858 in Resolution |
-| Radius | orbit distance; 0 = auto (scope size × Margin) |
+| Radius | orbit distance; 0 = automatic framing |
 | Margin | auto-radius multiplier (default 2.5) |
 | Height | camera height relative to the object center |
 | Dir | rotation direction viewed from above |
@@ -91,16 +121,14 @@ Download `karuselka_extension.zip` (Blender 4.2+) or `karuselka_legacy.zip` (3.6
 | Keep Settings | rebuild inherits the previous camera instead of defaults |
 | Output | render path, default `//turntable/` |
 
-### Notes
+### Version 1.4.2 notes
 
-- Object Spin parents the model's hierarchy root to a `KARUSELKA_Empty`;
-  Remove Rig unparents it again with the world transform preserved.
-- Create Rig and Render Turntable set the scene frame range to `1..N`
-  automatically; engine, samples and format settings are not touched.
-- With your own camera KARUSELKA aims it and (in Camera mode) parents it to
-  the pivot; Remove Rig detaches it again (keeps the world transform).
-- Keyframes live on the pivot/spin empty (`rotation_euler.z`, frame 1 →
-  frame N); tweak speed by editing Frames/Rounds and re-running Create Rig.
+- Camera Template supplies optics to a dedicated camera. Animation, lens shift, parenting and constraints stay on the original. Explicit panel settings take precedence at creation.
+- Rebuild after changing Mode, Target, Collection, Camera Template, geometry or collection membership. Auto framing uses static frame-one bounds. A positive Radius overrides framing.
+- For Object mode select the complete hierarchy using Collection. Use Camera mode if the root includes unrelated branches or is shared with another scene. Remove Rig removes spin and restores the former range and frame.
+- Seamless Loop places the final key at N+1 for whole revolutions. Partial turns end at N.
+- Render Turntable uses a temporary scene, the rig camera and step 1. Avoid saving the project during rendering. Matching output filenames may be overwritten.
+- Remove any active 1.4.1 rig with its original version before upgrading. The old marker alone cannot authorize deletion.
 
 ## License
 

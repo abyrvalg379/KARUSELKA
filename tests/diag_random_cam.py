@@ -58,8 +58,8 @@ uc.matrix_parent_inverse = anchor.matrix_world.inverted()   # what Ctrl+P does
 uc.location = (2.0, 3.0, 4.0)
 props.camera = uc
 bpy.ops.karuselka.create_rig()
-print("C ui-parented user cam: world", pos(uc),
-      "expected on orbit ~(3,0,0)" if uc.matrix_parent_inverse ==
+print("C source unchanged:", uc.parent == anchor, "rig:", pos(props.rig_camera),
+      "clean rig inverse" if props.rig_camera.matrix_parent_inverse ==
       __import__("mathutils").Matrix() else "  <-- RANDOM PLACE (parent_inverse survived)")
 bpy.ops.karuselka.remove_rig()
 
