@@ -19,6 +19,7 @@ Century Gothic капс с трекингом; внутри - белые стр�
 только здесь. Параметры утверждены пользователем 2026-09-25 (вариант C).
 """
 
+from datetime import datetime
 from docx import Document
 from docx.shared import Pt, RGBColor, Cm, Twips
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -85,6 +86,10 @@ def _run(par, text, font=BODY_FONT, size=9.5, color=INK, bold=False,
 def new_doc(name, subtitle, version, gh='GITHUB.COM/ABYRVALG379'):
     """Обложка (чёрное полотно, белые капсы, красная линия) + секция контента."""
     doc = Document()
+    # автор в свойствах файла - не дефолт python-docx
+    cp = doc.core_properties
+    cp.author = cp.last_modified_by = 'Maksim Kovalev'
+    cp.created = cp.modified = datetime.now()
     for s in doc.sections:
         s.page_width = Twips(11906); s.page_height = Twips(16838)
     c = doc.sections[0]
